@@ -43,3 +43,5 @@
 # node / build output
 node_modules/
 dist/
+dist-extension/
+*.zip

@@ -1,0 +1,87 @@
+name: Build browser extension
+
+on:
+  push:
+    branches: [browser-extension, main]
+    tags: ['ext-v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      zip: ${{ steps.version.outputs.zip }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm test
+
+      - run: npm run build:extension
+
+      - id: version
+        name: Read version
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "zip=nfsu2-savegame-editor-extension-$version.zip" >> "$GITHUB_OUTPUT"
+
+      - name: Check tag matches package version
+        if: startsWith(github.ref, 'refs/tags/ext-v')
+        run: |
+          if [ "$GITHUB_REF_NAME" != "ext-v${{ steps.version.outputs.version }}" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version ${{ steps.version.outputs.version }}" >&2
+            exit 1
+          fi
+
+      - name: Smoke test under the MV3 content security policy
+        run: node scripts/extension-smoke.mjs google-chrome
+
+      # The artifact holds the unpacked extension: GitHub zips it once on download,
+      # so users unzip a single time and load the folder.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nfsu2-savegame-editor-extension-${{ steps.version.outputs.version }}
+          path: dist-extension/
+          retention-days: 30
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/ext-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nfsu2-savegame-editor-extension-${{ needs.build.outputs.version }}
+          path: dist-extension
+
+      - name: Zip extension
+        run: |
+          test -f dist-extension/manifest.json
+          cd dist-extension
+          zip -r -X "../${{ needs.build.outputs.zip }}" .
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZIP: ${{ needs.build.outputs.zip }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$ZIP" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Browser extension $VERSION" \
+            --notes "NFSU2 Savegame Editor as a Chrome/Edge/Brave extension (Manifest V3), version $VERSION. Unzip $ZIP, open chrome://extensions, enable Developer mode, click Load unpacked and pick the unzipped folder. See extension/README.md."
