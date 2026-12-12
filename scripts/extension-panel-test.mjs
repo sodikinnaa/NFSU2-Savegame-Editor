@@ -75,41 +75,89 @@ const server = createServer((req, res) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const gameUrl = `http://127.0.0.1:${server.address().port}/`;
 
+// Chrome is driven over the DevTools protocol in real time (virtual time skips past the
+// asynchronous file-system work the panel does).
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let run = 0;
-const dumpDom = (url) => new Promise((resolve) => {
+async function inChrome(url, check) {
   run += 1;
+  const profile = join(work, `profile-${run}`);
   const child = spawn(chrome, [
-    '--headless=new', '--no-sandbox', '--disable-gpu', '--no-first-run',
-    `--user-data-dir=${join(work, `profile-${run}`)}`,
-    `--disable-extensions-except=${ext}`, `--load-extension=${ext}`,
-    '--enable-logging=stderr', '--v=0', '--virtual-time-budget=12000', '--dump-dom', url,
+    '--headless=new', '--no-sandbox', '--disable-gpu', '--no-first-run', '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`, `--disable-extensions-except=${ext}`, `--load-extension=${ext}`,
+    '--enable-logging=stderr', '--v=0', 'about:blank',
   ]);
-  let stdout = '';
   let stderr = '';
-  child.stdout.on('data', (d) => { stdout += d; });
   child.stderr.on('data', (d) => { stderr += d; });
-  child.on('close', (code) => resolve({ code, stdout, stderr }));
-});
+  try {
+    let port = null;
+    for (let i = 0; i < 150 && !port; i++) {
+      try { port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch { await sleep(100); }
+    }
+    if (!port) return { error: 'DevTools did not start', stderr };
+    let target = null;
+    for (let i = 0; i < 100 && !target; i++) {
+      try {
+        const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+        target = list.find((t) => t.type === 'page');
+      } catch { /* not up yet */ }
+      if (!target) await sleep(100);
+    }
+    if (!target) return { error: 'no page target', stderr };
+    const ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    let nextId = 0;
+    const pending = new Map();
+    ws.onmessage = (m) => {
+      const msg = JSON.parse(m.data);
+      if (msg.id && pending.has(msg.id)) { pending.get(msg.id)(msg); pending.delete(msg.id); }
+    };
+    const send = (method, params) => new Promise((resolve) => {
+      const id = ++nextId;
+      pending.set(id, resolve);
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+    await sleep(2000); // let the extension finish loading
+    await send('Page.navigate', { url });
+    const deadline = Date.now() + 40000;
+    let value = null;
+    while (Date.now() < deadline) {
+      const reply = await send('Runtime.evaluate', { expression: check, returnByValue: true });
+      value = reply.result?.result?.value ?? null;
+      if (value?.done) break;
+      await sleep(250);
+    }
+    ws.close();
+    return { value, stderr };
+  } finally {
+    child.kill('SIGKILL');
+  }
+}
 const consoleProblems = (stderr) => stderr.split('\n')
   .filter((line) => /Refused to|Content Security Policy|EvalError|Uncaught|ERR_BLOCKED|\[\$[a-z]+:[a-z]+\]/i.test(line));
 
 const problems = [];
 
 // 1. The editor page as a tab.
-const page = await dumpDom(`chrome-extension://${id}/index.html`);
-if (!/<body[^>]*class="[^"]*\bng-scope\b/.test(page.stdout)) {
-  problems.push(`editor page: AngularJS did not bootstrap at chrome-extension://${id}/index.html (exit ${page.code}).`);
-}
+const page = await inChrome(`chrome-extension://${id}/index.html`,
+  `({ done: !!document.body && document.body.classList.contains('ng-scope') })`);
+if (page.error) problems.push(`editor page: ${page.error}`);
+else if (!page.value?.done) problems.push(`editor page: AngularJS did not bootstrap at chrome-extension://${id}/index.html.`);
 const pageErrors = consoleProblems(page.stderr);
 if (pageErrors.length) problems.push(`editor page console:\n${pageErrors.join('\n')}`);
 
-// 2. The floating panel on the game stand-in.
-const game = await dumpDom(gameUrl);
-const hostTag = game.stdout.match(/<div[^>]*id="nfsu2-editor-panel-host"[^>]*>/)?.[0] ?? null;
-const attr = (name) => hostTag?.match(new RegExp(`${name}="([^"]*)"`))?.[1] ?? null;
-if (!hostTag) problems.push('panel: the panel host was not added to the game page.');
-else if (attr('data-ready') !== '1') problems.push(`panel: the editor did not report ready inside the panel (data-ready="${attr('data-ready')}").`);
-else if (attr('data-autoload') !== 'loaded') problems.push(`panel: the site's saves were not auto-loaded into the editor (data-autoload="${attr('data-autoload')}").`);
+// 2. The floating panel on the game stand-in: it must boot the editor and auto-load the saves.
+const FINAL = ['loaded', 'failed', 'none', 'error'];
+const game = await inChrome(gameUrl, `(() => {
+  const host = document.getElementById('nfsu2-editor-panel-host');
+  const d = host ? { ...host.dataset } : null;
+  return { d, done: !!d && (${JSON.stringify(FINAL)}.includes(d.autoload) || d.ready === 'timeout' || d.ready === 'error') };
+})()`);
+const d = game.value?.d ?? null;
+if (game.error) problems.push(`panel: ${game.error}`);
+else if (!d) problems.push('panel: the panel host was not added to the game page.');
+else if (d.ready !== '1') problems.push(`panel: the editor did not report ready inside the panel (data-ready="${d.ready}").`);
+else if (d.autoload !== 'loaded') problems.push(`panel: the site's saves were not auto-loaded into the editor (data-autoload="${d.autoload}").`);
 const gameErrors = consoleProblems(game.stderr);
 if (gameErrors.length) problems.push(`game page console:\n${gameErrors.join('\n')}`);
 

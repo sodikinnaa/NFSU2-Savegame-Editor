@@ -198,15 +198,18 @@
   }
 
   async function autoload() {
+    host.dataset.autoload = 'reading';
     setStatus('reading this site’s saves…');
     let saves = null;
     try {
       saves = await collectSaves();
     } catch (error) {
+      host.dataset.autoload = 'error';
       setStatus('cannot read this site’s saves', String(error));
       return;
     }
     if (!saves || !saves.files.some((f) => f.path.startsWith('NFS Underground 2/'))) {
+      host.dataset.autoload = 'none';
       setStatus('', '');
       return; // nothing to load: the editor stays as it is
     }
@@ -215,6 +218,7 @@
     const message = { type: 'nfsu2-autoload', saves: zip.buffer, gameData: game ? game.bytes.buffer : null,
       origin: location.host, skipped: saves.skipped, gameFrom: game?.from ?? null };
     frame.contentWindow.postMessage(message, extensionOrigin, [message.saves, ...(game ? [message.gameData] : [])]);
+    host.dataset.autoload = 'sent';
   }
 
   // Minimal ZIP writer (stored entries, UTF-8 names), the format of nfsu2-web's "Download backup".
