@@ -18,14 +18,16 @@ To update, replace the folder's contents with the new version and click the relo
 
 ## Usage
 
-Click the extension's toolbar icon. The editor opens in a full tab. From there, follow the same steps as the [main README](../README.md#usage).
+On a web page, such as the nfsu2.xyz game tab, click the extension's toolbar icon (or press **Alt+Shift+E**) to show or hide a floating editor panel. Drag it by its title bar, resize it from the corner, double-click the title bar to minimize it, and use ↗ to open the editor in a tab. Its position and size are remembered. On pages where scripts cannot run (a new tab, `chrome://` pages, the Web Store), the icon opens the editor in a tab instead. From there, follow the same steps as the [main README](../README.md#usage).
+
+The panel stays visible in browser full screen (F11) and in a page's own full screen when that is a container element; when a page puts a bare `<canvas>` into full screen, only the canvas is drawn and the panel cannot show.
 
 ## What changed compared with the web version
 
 - **AngularJS is bundled locally** (`vendor/angular.min.js`). Manifest V3 forbids remotely hosted code, so the CDN script is not used.
 - **CSP mode**: the page uses AngularJS `ng-csp` mode with `angular-csp.css`, because Manifest V3 forbids `eval`.
-- **Full tab instead of a popup**: the toolbar icon opens the editor in a new tab, which has room for the editor and its dialogs.
-- **No permissions requested.** Files are opened through the normal file picker and downloaded through the browser.
+- **Floating panel or tab instead of a popup**: the editor runs in a `credentialless` extension iframe inside a shadow-DOM panel, so cross-origin-isolated pages (COEP `require-corp`, like nfsu2.xyz) can host it and the page's styles and scripts do not touch it. Input inside the panel is not passed to the page.
+- **Permissions: `activeTab`, `scripting`, `storage`.** The panel is injected only into the tab where you click the icon, only then; there are no host permissions. `storage` keeps the panel's position. Files are opened through the normal file picker and downloaded through the browser.
 
 ## Build from source
 
