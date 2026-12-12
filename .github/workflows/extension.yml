@@ -1,9 +1,11 @@
 name: Build browser extension
 
+# Every push to browser-extension (the extension's release branch) builds, tests and publishes
+# a GitHub Release tagged ext-v<version>, e.g. ext-v2.2.0.14. The installed extension checks
+# the latest Release and offers the update. Pushes to main and pull requests only build and test.
 on:
   push:
     branches: [browser-extension, main]
-    tags: ['ext-v*']
   pull_request:
   workflow_dispatch:
 
@@ -33,17 +35,9 @@ jobs:
       - id: version
         name: Read version
         run: |
-          version="$(node -p "require('./package.json').version")"
+          version="$(node -p "require('./dist-extension/manifest.json').version")"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "zip=nfsu2-savegame-editor-extension-$version.zip" >> "$GITHUB_OUTPUT"
-
-      - name: Check tag matches package version
-        if: startsWith(github.ref, 'refs/tags/ext-v')
-        run: |
-          if [ "$GITHUB_REF_NAME" != "ext-v${{ steps.version.outputs.version }}" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match package.json version ${{ steps.version.outputs.version }}" >&2
-            exit 1
-          fi
 
       - name: Smoke test under the MV3 content security policy
         run: node scripts/extension-smoke.mjs google-chrome
@@ -68,11 +62,14 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/ext-v')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/browser-extension'
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    concurrency:
+      group: extension-release
+      cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -90,8 +87,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ZIP: ${{ needs.build.outputs.zip }}
           VERSION: ${{ needs.build.outputs.version }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$ZIP" \
+          notes="$(printf '%s\n\n%s\n\n%s\n%s\n%s\n' \
+            "NFSU2 Savegame Editor extension (Chrome, Edge, Brave; Manifest V3), version $VERSION." \
+            "Changes: ${COMMIT_MSG%%$'\n'*}" \
+            "Update: download $ZIP, unzip it over your extension folder (replace the files), then click reload on the extension's card in chrome://extensions." \
+            "First install: unzip into a folder you keep, open chrome://extensions, enable Developer mode, click Load unpacked and pick the folder." \
+            "See extension/README.md on the browser-extension branch.")"
+          gh release create "ext-v$VERSION" "$ZIP" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Browser extension $VERSION" \
-            --notes "NFSU2 Savegame Editor as a Chrome/Edge/Brave extension (Manifest V3), version $VERSION. Unzip $ZIP, open chrome://extensions, enable Developer mode, click Load unpacked and pick the unzipped folder. See extension/README.md."
+            --target "$GITHUB_SHA" \
+            --title "Extension $VERSION" \
+            --notes "$notes" \
+            --latest

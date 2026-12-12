@@ -4,7 +4,7 @@
 // MV3 forbids remote code and eval, so this script:
 // - replaces the AngularJS CDN <script> with the copy in extension/vendor/,
 // - turns on AngularJS's CSP mode (ng-csp) and adds angular-csp.css,
-// - writes manifest.json with the package.json version, plus background.js and icons,
+// - writes manifest.json with the version, repository and build, plus background.js and icons,
 // - fails if the page still references anything outside the extension.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -66,10 +66,18 @@ if (/<script(?![^>]*\bsrc=)[^>]*>/i.test(html)) fail('index.html contains an inl
 if (/\son[a-z]+\s*=\s*["']/i.test(html)) fail('index.html contains an inline event handler, which MV3 blocks.');
 writeFileSync(join(out, 'index.html'), html);
 
-// Manifest with the package version.
-const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+// Manifest version: the editor's package.json version plus a build number (the CI run
+// number), e.g. 2.2.0.14, so every release is newer than the last and the update check can
+// compare them. homepage_url names the GitHub repository the update check reads.
+const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+const buildNumber = Number(process.env.EXT_BUILD_NUMBER || process.env.GITHUB_RUN_NUMBER || 0);
+if (!Number.isInteger(buildNumber) || buildNumber < 0 || buildNumber > 65535) fail(`bad build number ${buildNumber}`);
+const version = `${pkg.version}.${buildNumber}`;
+const repository = process.env.GITHUB_REPOSITORY || 'sodikinnaa/NFSU2-Savegame-Editor';
+if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) fail(`bad repository name ${repository}`);
 const manifest = JSON.parse(readFileSync(join(ext, 'manifest.json'), 'utf8'));
 manifest.version = version;
+manifest.homepage_url = `https://github.com/${repository}`;
 writeFileSync(join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 
 // Icons, then check that every file the manifest names exists.

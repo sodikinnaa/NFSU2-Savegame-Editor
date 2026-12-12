@@ -47,6 +47,11 @@
       font-size: 15px; color: #b9bcc4; cursor: pointer; }
     button:hover { background: #2a2f38; color: #fff; }
     button:focus-visible { outline: 2px solid #ff8a00; }
+    button[hidden] { display: none; }
+    button.gh { width: auto; padding: 0 6px; font-size: 11px; font-weight: 700; letter-spacing: .04em; }
+    button.update { width: auto; padding: 0 8px; font-size: 11px; font-weight: 700; color: #fff;
+      background: #e8263c; }
+    button.update:hover { background: #ff3b52; }
     .body { position: relative; flex: 1; min-height: 0; }
     iframe { display: block; width: 100%; height: 100%; border: 0; background: #0d0d0d; }
     .dragging-any iframe { pointer-events: none; }
@@ -85,7 +90,22 @@
   const minimizeButton = button('Minimize', '–', () => setMinimized(!state.minimized));
   const tabButton = button('Open in a tab', '↗', () => chrome.runtime.sendMessage({ type: 'nfsu2-open-tab' }));
   const closeButton = button('Hide (click the toolbar icon to show again)', '×', () => { host.hidden = true; });
-  bar.append(title, reloadButton, minimizeButton, tabButton, closeButton);
+  // GitHub: the repository, and an Update button when a newer release is out.
+  const repoUrl = chrome.runtime.getManifest().homepage_url || 'https://github.com/sodikinnaa/NFSU2-Savegame-Editor';
+  const openUrl = (url) => chrome.runtime.sendMessage({ type: 'nfsu2-open-url', url });
+  const updateButton = button('A newer version is on GitHub', '', () => openUrl(updateButton.dataset.url || `${repoUrl}/releases/latest`));
+  updateButton.className = 'update';
+  updateButton.hidden = true;
+  const githubButton = button(`GitHub: ${repoUrl.replace('https://github.com/', '')}`, 'GH', () => openUrl(repoUrl));
+  githubButton.className = 'gh';
+  bar.append(title, updateButton, githubButton, reloadButton, minimizeButton, tabButton, closeButton);
+  chrome.runtime.sendMessage({ type: 'nfsu2-check-update' }).then((info) => {
+    if (!info?.available) return;
+    updateButton.textContent = `Update ${info.latest}`;
+    updateButton.title = `Version ${info.latest} is on GitHub (you have ${info.current}). Click to open the release.`;
+    updateButton.dataset.url = info.releaseUrl;
+    updateButton.hidden = false;
+  }).catch(() => {});
 
   const body = document.createElement('div');
   body.className = 'body';

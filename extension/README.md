@@ -6,15 +6,17 @@ The editor is written by Christopher Hack ([hackch/NFSU2-Savegame-Editor](https:
 
 ## Install
 
-1. Download the zip, either:
-   - the `nfsu2-savegame-editor-extension-<version>` artifact of a [Build browser extension](../.github/workflows/extension.yml) Actions run, or
-   - `nfsu2-savegame-editor-extension-<version>.zip` from a Release tagged `ext-v<version>`.
+1. Download `nfsu2-savegame-editor-extension-<version>.zip` from the [latest Release](https://github.com/sodikinnaa/NFSU2-Savegame-Editor/releases/latest) (or the artifact of a [Build browser extension](../.github/workflows/extension.yml) Actions run).
 2. Unzip it into a folder you will keep. The folder must contain `manifest.json` directly.
 3. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked** and pick the unzipped folder.
 
 Works in Chrome, Edge (`edge://extensions`) and Brave (`brave://extensions`).
 
-To update, replace the folder's contents with the new version and click the reload button on the extension's card.
+## Updates
+
+The extension checks this repository's latest GitHub Release when the browser starts, when it is installed or reloaded, and when you click its icon (at most every 6 hours). When a newer version is out, the icon shows **NEW** and the panel shows a red **Update** button that opens the Release. To update, download its zip, unzip it over your extension folder (replace the files), then click reload on the extension's card in `chrome://extensions`. Chrome does not let an unpacked extension replace its own files, so this step stays manual.
+
+The panel's **GH** button opens the repository.
 
 ## Usage
 
@@ -45,8 +47,8 @@ The unpacked extension is written to `dist-extension/`. Load that folder with **
 git fetch upstream && git merge upstream/main
 ```
 
-Extension-only files live in `extension/`, `scripts/build-extension.mjs`, `scripts/extension-icons.mjs` and `.github/workflows/extension.yml`, so upstream merges rarely conflict.
+Extension-only files live in `extension/`, `scripts/build-extension.mjs`, `scripts/extension-*.mjs` and `.github/workflows/extension.yml`, so upstream merges rarely conflict.
 
 ## Releasing
 
-The extension version is the `version` in `package.json`. Push a tag `ext-v<version>` (for example `ext-v2.2.0`). The workflow builds the zip, checks that the tag matches `package.json`, and creates a GitHub Release with the zip attached.
+The extension version is the editor's `package.json` version plus the CI run number, for example `2.2.0.14`. Every push to the `browser-extension` branch builds, tests and publishes a GitHub Release tagged `ext-v<version>` with the zip attached, marked as latest; installed copies then offer the update. Pushes to `main` and pull requests only build and test.
