@@ -8,11 +8,15 @@
 // - Input inside the panel is stopped at the panel so the game does not react to it.
 (() => {
   const HOST_ID = 'nfsu2-editor-panel-host';
+  // A panel left on the page by an older version of the extension (the page was not
+  // reloaded after an update) is replaced; the current one is shown or hidden.
+  const PANEL_BUILD = '__PANEL_BUILD__';
   const existing = document.getElementById(HOST_ID);
-  if (existing) {
+  if (existing && existing.dataset.build === PANEL_BUILD) {
     existing.hidden = !existing.hidden;
     return;
   }
+  existing?.remove();
 
   const STORE_KEY = 'nfsu2PanelState';
   const MIN_W = 360;
@@ -23,6 +27,7 @@
   const host = document.createElement('div');
   host.id = HOST_ID;
   host.dataset.ready = '0';
+  host.dataset.build = PANEL_BUILD;
   const shadow = host.attachShadow({ mode: 'closed' });
 
   const sheet = new CSSStyleSheet();

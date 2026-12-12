@@ -35,6 +35,12 @@ cpSync(join(ext, 'vendor'), join(out, 'vendor'), { recursive: true });
 for (const file of ['background.js', 'panel.js', 'panel-bridge.js']) {
   cpSync(join(ext, file), join(out, file));
 }
+// Each build stamps the panel so a panel left on a page by an older build is replaced.
+const panelBuild = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+const panelPath = join(out, 'panel.js');
+const panelSource = readFileSync(panelPath, 'utf8');
+if (!panelSource.includes("'__PANEL_BUILD__'")) fail('panel.js has no __PANEL_BUILD__ placeholder.');
+writeFileSync(panelPath, panelSource.replace("'__PANEL_BUILD__'", `'${panelBuild}'`));
 
 // Page changes for MV3.
 const CDN_SCRIPT = '<script src="https://ajax.googleapis.com/ajax/libs/angularjs/1.8.2/angular.min.js"></script>';
