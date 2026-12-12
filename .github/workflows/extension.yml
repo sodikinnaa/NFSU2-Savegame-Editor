@@ -48,6 +48,16 @@ jobs:
       - name: Smoke test under the MV3 content security policy
         run: node scripts/extension-smoke.mjs google-chrome
 
+      # Branded Chrome ignores --load-extension; Chrome for Testing honours it.
+      - name: Install Chrome for Testing
+        run: |
+          out="$(npx --yes @puppeteer/browsers install chrome@stable --path "$RUNNER_TEMP/cft" | tail -n 1)"
+          echo "$out"
+          echo "CFT_CHROME=${out#* }" >> "$GITHUB_ENV"
+
+      - name: Load the extension and test the floating panel
+        run: node scripts/extension-panel-test.mjs "$CFT_CHROME"
+
       # The artifact holds the unpacked extension: GitHub zips it once on download,
       # so users unzip a single time and load the folder.
       - uses: actions/upload-artifact@v4

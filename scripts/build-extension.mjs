@@ -32,7 +32,9 @@ for (const entry of readdirSync(dist)) {
   cpSync(join(dist, entry), join(out, entry), { recursive: true });
 }
 cpSync(join(ext, 'vendor'), join(out, 'vendor'), { recursive: true });
-cpSync(join(ext, 'background.js'), join(out, 'background.js'));
+for (const file of ['background.js', 'panel.js', 'panel-bridge.js']) {
+  cpSync(join(ext, file), join(out, file));
+}
 
 // Page changes for MV3.
 const CDN_SCRIPT = '<script src="https://ajax.googleapis.com/ajax/libs/angularjs/1.8.2/angular.min.js"></script>';
@@ -48,6 +50,8 @@ let html = readFileSync(join(out, 'index.html'), 'utf8');
 html = replaceOnce(html, CDN_SCRIPT, '<script src="./vendor/angular.min.js"></script>');
 html = replaceOnce(html, HTML_TAG, '<html lang="en" ng-app="nfsu2Editor" ng-csp>');
 html = replaceOnce(html, FIRST_CSS, `<link rel="stylesheet" href="./vendor/angular-csp.css">\n  ${FIRST_CSS}`);
+const MAIN_SCRIPT = '<script type="module" src="./main.js"></script>';
+html = replaceOnce(html, MAIN_SCRIPT, `${MAIN_SCRIPT}\n  <script src="./panel-bridge.js"></script>`);
 
 // Nothing may load from outside the extension, and MV3's CSP blocks inline scripts and handlers.
 const remote = html.match(/(?:src|href)\s*=\s*["'](?:https?:)?\/\/[^"']*/gi);
@@ -67,6 +71,9 @@ mkdirSync(join(out, 'icons'), { recursive: true });
 writeIcons(join(out, 'icons'));
 const named = [
   manifest.background.service_worker,
+  'panel.js',
+  'panel-bridge.js',
+  ...manifest.web_accessible_resources.flatMap((entry) => entry.resources),
   ...Object.values(manifest.icons),
   ...Object.values(manifest.action.default_icon),
 ];
