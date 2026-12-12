@@ -37,6 +37,7 @@
     .bar.dragging { cursor: grabbing; }
     .title { flex: 1; font-weight: 600; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .title b { color: #ff8a00; }
+    .status { font-weight: 400; color: #9aa0ab; }
     button { all: unset; width: 26px; height: 26px; border-radius: 6px; text-align: center; line-height: 26px;
       font-size: 15px; color: #b9bcc4; cursor: pointer; }
     button:hover { background: #2a2f38; color: #fff; }
@@ -60,7 +61,12 @@
   bar.className = 'bar';
   const title = document.createElement('div');
   title.className = 'title';
-  title.append(Object.assign(document.createElement('b'), { textContent: '»' }), ' NFSU2 Save Editor');
+  const status = Object.assign(document.createElement('span'), { className: 'status' });
+  title.append(Object.assign(document.createElement('b'), { textContent: '»' }), ' NFSU2 Save Editor', status);
+  const setStatus = (text, detail = '') => {
+    status.textContent = text ? ` · ${text}` : '';
+    status.title = detail;
+  };
   const button = (label, text, onClick) => {
     const b = Object.assign(document.createElement('button'), { type: 'button', title: label, textContent: text });
     b.setAttribute('aria-label', label);
@@ -68,10 +74,13 @@
     b.addEventListener('pointerdown', (e) => e.stopPropagation()); // not a drag
     return b;
   };
+  const reloadButton = button('Read this site’s saves again', '⟳', () => {
+    if (host.dataset.ready === '1') autoload();
+  });
   const minimizeButton = button('Minimize', '–', () => setMinimized(!state.minimized));
   const tabButton = button('Open in a tab', '↗', () => chrome.runtime.sendMessage({ type: 'nfsu2-open-tab' }));
   const closeButton = button('Hide (click the toolbar icon to show again)', '×', () => { host.hidden = true; });
-  bar.append(title, minimizeButton, tabButton, closeButton);
+  bar.append(title, reloadButton, minimizeButton, tabButton, closeButton);
 
   const body = document.createElement('div');
   body.className = 'body';
@@ -105,12 +114,173 @@
   }, 15000);
   window.addEventListener('message', (event) => {
     if (event.origin !== extensionOrigin || event.source !== frame.contentWindow) return;
+    if (event.data?.type === 'nfsu2-editor-loaded') {
+      host.dataset.autoload = event.data.loaded ? 'loaded' : 'failed';
+      setStatus(event.data.loaded ? `${event.data.summary}` : 'could not open the saves', event.data.detail || '');
+      return;
+    }
     if (event.data?.type !== 'nfsu2-editor-ready') return;
     clearTimeout(readyTimer);
     host.dataset.ready = event.data.angular ? '1' : 'error';
-    if (event.data.angular) notice.hidden = true;
-    else notice.textContent = 'The editor did not start. Use ↗ to open it in a tab.';
+    if (event.data.angular) {
+      notice.hidden = true;
+      autoload();
+    } else {
+      notice.textContent = 'The editor did not start. Use ↗ to open it in a tab.';
+    }
   });
+
+  // ---- Auto-load from an nfsu2-web site (read only) -------------------------------------
+  // nfsu2-web keeps the saves in this site's origin-private file system (OPFS), folder
+  // `save/`, laid out like the PC game's folder: `NFS Underground 2/<NAME>/<NAME>`,
+  // GARAGE.DAT, settings.ini, registry.txt... The content script runs with the page's origin,
+  // so it can read them. Nothing here writes to the site's storage.
+  const TOP_FILES = new Set(['settings.ini', 'registry.txt', 'gamefile.bin', 'autosave-profiles.txt']);
+  const MAX_FILE = 4 << 20;
+
+  async function collectSaves() {
+    const root = await navigator.storage.getDirectory();
+    let saveDir;
+    try {
+      saveDir = await root.getDirectoryHandle('save');
+    } catch {
+      return null; // not an nfsu2-web site, or no saves yet
+    }
+    const files = [];
+    let skipped = 0;
+    const take = async (handle, path) => {
+      try {
+        const file = await handle.getFile();
+        if (file.size <= MAX_FILE) files.push({ path, bytes: new Uint8Array(await file.arrayBuffer()), mtime: file.lastModified });
+      } catch {
+        skipped += 1; // e.g. held open by the running game
+      }
+    };
+    const walk = async (dir, prefix, depth) => {
+      for await (const [name, handle] of dir.entries()) {
+        if (name.includes('~')) continue; // the site's own history and incoming copies
+        const path = prefix + name;
+        if (handle.kind === 'directory') {
+          if (depth < 2 && (prefix || name === 'NFS Underground 2')) await walk(handle, `${path}/`, depth + 1);
+        } else if (prefix || TOP_FILES.has(name)) {
+          await take(handle, path);
+        }
+      }
+    };
+    await walk(saveDir, '', 0);
+    return { files, skipped };
+  }
+
+  // GLOBALB.BUN: first from the game's own download cache (`cache/`, 1 MiB chunks with a
+  // `.have` map), so the server is not asked again; else from the site's /data/ folder.
+  async function loadGameDatabase() {
+    try {
+      const cache = await (await navigator.storage.getDirectory()).getDirectoryHandle('cache');
+      for await (const [name, handle] of cache.entries()) {
+        const m = /^GLOBAL_GLOBALB\.BUN\.(\d+)\.\d+$/i.exec(name);
+        if (!m || handle.kind !== 'file') continue;
+        const size = Number(m[1]);
+        const have = new Uint8Array(await (await (await cache.getFileHandle(`${name}.have`)).getFile()).arrayBuffer());
+        if (have.length !== Math.ceil(size / (1 << 20)) || have.some((b) => !b)) continue;
+        const bytes = new Uint8Array(await (await handle.getFile()).slice(0, size).arrayBuffer());
+        if (bytes.length === size) return { bytes, from: 'game cache' };
+      }
+    } catch {
+      // no cache, or held by the game: fall back to the server
+    }
+    try {
+      const response = await fetch('/data/GLOBAL/GLOBALB.BUN', { credentials: 'same-origin' });
+      if (response.ok) return { bytes: new Uint8Array(await response.arrayBuffer()), from: 'server' };
+    } catch {
+      // offline or not an nfsu2-web site
+    }
+    return null;
+  }
+
+  async function autoload() {
+    setStatus('reading this site’s saves…');
+    let saves = null;
+    try {
+      saves = await collectSaves();
+    } catch (error) {
+      setStatus('cannot read this site’s saves', String(error));
+      return;
+    }
+    if (!saves || !saves.files.some((f) => f.path.startsWith('NFS Underground 2/'))) {
+      setStatus('', '');
+      return; // nothing to load: the editor stays as it is
+    }
+    const game = await loadGameDatabase();
+    const zip = storedZip(saves.files);
+    const message = { type: 'nfsu2-autoload', saves: zip.buffer, gameData: game ? game.bytes.buffer : null,
+      origin: location.host, skipped: saves.skipped, gameFrom: game?.from ?? null };
+    frame.contentWindow.postMessage(message, extensionOrigin, [message.saves, ...(game ? [message.gameData] : [])]);
+  }
+
+  // Minimal ZIP writer (stored entries, UTF-8 names), the format of nfsu2-web's "Download backup".
+  const CRC_TABLE = new Uint32Array(256).map((_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc32 = (bytes) => {
+    let c = 0xffffffff;
+    for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  function storedZip(files) {
+    const encoder = new TextEncoder();
+    const parts = [];
+    const central = [];
+    let offset = 0;
+    for (const file of files) {
+      const name = encoder.encode(file.path);
+      const at = new Date(file.mtime || Date.now());
+      const time = (at.getHours() << 11) | (at.getMinutes() << 5) | (at.getSeconds() >> 1);
+      const date = ((Math.max(1980, at.getFullYear()) - 1980) << 9) | ((at.getMonth() + 1) << 5) | at.getDate();
+      const crc = crc32(file.bytes);
+      const local = new DataView(new ArrayBuffer(30));
+      local.setUint32(0, 0x04034b50, true);
+      local.setUint16(4, 20, true);
+      local.setUint16(6, 0x0800, true); // UTF-8 names
+      local.setUint16(10, time, true);
+      local.setUint16(12, date, true);
+      local.setUint32(14, crc, true);
+      local.setUint32(18, file.bytes.length, true);
+      local.setUint32(22, file.bytes.length, true);
+      local.setUint16(26, name.length, true);
+      parts.push(new Uint8Array(local.buffer), name, file.bytes);
+      const entry = new DataView(new ArrayBuffer(46));
+      entry.setUint32(0, 0x02014b50, true);
+      entry.setUint16(4, 20, true);
+      entry.setUint16(6, 20, true);
+      entry.setUint16(8, 0x0800, true);
+      entry.setUint16(12, time, true);
+      entry.setUint16(14, date, true);
+      entry.setUint32(16, crc, true);
+      entry.setUint32(20, file.bytes.length, true);
+      entry.setUint32(24, file.bytes.length, true);
+      entry.setUint16(28, name.length, true);
+      entry.setUint32(42, offset, true);
+      central.push(new Uint8Array(entry.buffer), name);
+      offset += 30 + name.length + file.bytes.length;
+    }
+    const centralSize = central.reduce((sum, part) => sum + part.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, files.length, true);
+    end.setUint16(10, files.length, true);
+    end.setUint32(12, centralSize, true);
+    end.setUint32(16, offset, true);
+    const all = [...parts, ...central, new Uint8Array(end.buffer)];
+    const out = new Uint8Array(all.reduce((sum, part) => sum + part.length, 0));
+    let p = 0;
+    for (const part of all) {
+      out.set(part, p);
+      p += part.length;
+    }
+    return out;
+  }
 
   // Position and size, kept inside the window.
   const clamp = () => {

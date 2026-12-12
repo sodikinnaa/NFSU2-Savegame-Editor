@@ -44,9 +44,33 @@ const GAME_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com; worker-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self'; font-src 'self'; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src https://challenges.cloudflare.com; frame-ancestors 'none'",
   'X-Frame-Options': 'DENY',
 };
+// The stand-in also stores the repository's reference career save the way nfsu2-web does
+// (OPFS `save/NFS Underground 2/<NAME>/<NAME>`), so the panel's auto-load can be checked.
+const fixture = readFileSync(fileURLToPath(new URL('../testfile/treav0r', import.meta.url)));
+const SETUP_JS = `(async () => {
+  const root = await navigator.storage.getDirectory();
+  const bytes = new Uint8Array(await (await fetch('/fixture')).arrayBuffer());
+  let dir = await root.getDirectoryHandle('save', { create: true });
+  for (const name of ['NFS Underground 2', 'TREAV0R']) dir = await dir.getDirectoryHandle(name, { create: true });
+  const writable = await (await dir.getFileHandle('TREAV0R', { create: true })).createWritable();
+  await writable.write(bytes);
+  await writable.close();
+})();`;
 const server = createServer((req, res) => {
-  res.writeHead(200, GAME_HEADERS);
-  res.end('<!doctype html><html><head><title>Game stand-in</title></head><body><canvas width="640" height="360"></canvas></body></html>');
+  const path = new URL(req.url, 'http://x').pathname;
+  if (path === '/setup.js') {
+    res.writeHead(200, { ...GAME_HEADERS, 'Content-Type': 'text/javascript' });
+    res.end(SETUP_JS);
+  } else if (path === '/fixture') {
+    res.writeHead(200, { ...GAME_HEADERS, 'Content-Type': 'application/octet-stream' });
+    res.end(fixture);
+  } else if (path === '/') {
+    res.writeHead(200, GAME_HEADERS);
+    res.end('<!doctype html><html><head><title>Game stand-in</title><script src="/setup.js"></script></head><body><canvas width="640" height="360"></canvas></body></html>');
+  } else {
+    res.writeHead(404, GAME_HEADERS); // includes /data/GLOBAL/GLOBALB.BUN: not shipped here
+    res.end();
+  }
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const gameUrl = `http://127.0.0.1:${server.address().port}/`;
@@ -81,10 +105,11 @@ if (pageErrors.length) problems.push(`editor page console:\n${pageErrors.join('\
 
 // 2. The floating panel on the game stand-in.
 const game = await dumpDom(gameUrl);
-const ready = game.stdout.match(/id="nfsu2-editor-panel-host"[^>]*data-ready="([^"]*)"|data-ready="([^"]*)"[^>]*id="nfsu2-editor-panel-host"/);
-const readyValue = ready ? ready[1] ?? ready[2] : null;
-if (!readyValue) problems.push('panel: the panel host was not added to the game page.');
-else if (readyValue !== '1') problems.push(`panel: the editor did not report ready inside the panel (data-ready="${readyValue}").`);
+const hostTag = game.stdout.match(/<div[^>]*id="nfsu2-editor-panel-host"[^>]*>/)?.[0] ?? null;
+const attr = (name) => hostTag?.match(new RegExp(`${name}="([^"]*)"`))?.[1] ?? null;
+if (!hostTag) problems.push('panel: the panel host was not added to the game page.');
+else if (attr('data-ready') !== '1') problems.push(`panel: the editor did not report ready inside the panel (data-ready="${attr('data-ready')}").`);
+else if (attr('data-autoload') !== 'loaded') problems.push(`panel: the site's saves were not auto-loaded into the editor (data-autoload="${attr('data-autoload')}").`);
 const gameErrors = consoleProblems(game.stderr);
 if (gameErrors.length) problems.push(`game page console:\n${gameErrors.join('\n')}`);
 
@@ -93,4 +118,4 @@ if (problems.length) {
   console.error(`Extension panel test FAILED:\n- ${problems.join('\n- ')}`);
   process.exit(1);
 }
-console.log('Extension panel test passed: editor page boots, and the panel boots the editor under nfsu2.xyz-style COEP/CSP headers.');
+console.log('Extension panel test passed: editor page boots, and the panel boots the editor and auto-loads the site\'s OPFS saves under nfsu2.xyz-style COEP/CSP headers.');
